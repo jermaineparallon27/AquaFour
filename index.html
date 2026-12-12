@@ -2099,9 +2099,22 @@ $(function () {
             if (gone.length) { const r = await sb.from('active_sessions').delete().in('employee_id', gone); if (r.error) throw r.error; }
             const rows = Object.keys(state.activeSessions).filter(n => mine(n) && idOf(n)).map(n => { const s = state.activeSessions[n]; return { employee_id: idOf(n), start_time: new Date(s.startTime).toISOString(), late_minutes: s.late || 0, long_shift_warned: !!s.warned }; });
             if (rows.length) { const r = await sb.from('active_sessions').upsert(rows, { onConflict: 'employee_id' }); if (r.error) throw r.error; }
-            const lv = state.leaveRequests.filter(r => (!r._p || (mgr && r._dirty)) && mine(r.employee) && idOf(r.employee))
-                .map(r => ({ client_id: r.id, employee_id: idOf(r.employee), leave_type: r.type, leave_dates: r.leaveDates || [r.startDate], reason: r.reason || null, status: r.status.toLowerCase(), manager_note: r.managerNote || null, reviewed_by: mgr && r.status !== 'Pending' ? me.authId : null, reviewed_at: mgr && r.status !== 'Pending' ? new Date().toISOString() : null }));
-            if (lv.length) { const r = await sb.from('leave_requests').upsert(lv, { onConflict: 'client_id' }); if (r.error) throw r.error; state.leaveRequests.forEach(x => { x._p = 1; delete x._dirty; }); }
+            const leaveRow = r => ({ client_id: r.id, employee_id: idOf(r.employee), leave_type: r.type, leave_dates: r.leaveDates || [r.startDate], reason: r.reason || null, status: r.status.toLowerCase(), manager_note: r.managerNote || r.note || null, reviewed_by: mgr && r.status !== 'Pending' ? me.authId : null, reviewed_at: mgr && r.status !== 'Pending' ? new Date().toISOString() : null });
+            const newLeaves = state.leaveRequests.filter(r => !r._p && mine(r.employee) && idOf(r.employee)).map(leaveRow);
+            if (newLeaves.length) {
+                const result = await sb.from('leave_requests').upsert(newLeaves, { onConflict: 'client_id' });
+                if (result.error) throw result.error;
+                state.leaveRequests.filter(r => !r._p && mine(r.employee)).forEach(r => { r._p = 1; });
+            }
+            // A review changes an existing row. Use UPDATE so Supabase does not
+            // evaluate the INSERT policy as it can do for an upsert conflict.
+            const reviewedLeaves = state.leaveRequests.filter(r => mgr && r._p && r._dirty && mine(r.employee) && idOf(r.employee));
+            for (const request of reviewedLeaves) {
+                const { client_id, employee_id, ...changes } = leaveRow(request);
+                const result = await sb.from('leave_requests').update(changes).eq('client_id', client_id);
+                if (result.error) throw result.error;
+                request._dirty = false;
+            }
             const au = state.audit.filter(a => !a._p).map(a => ({ performed_by_user_id: me.authId, action_type: a.action, action_detail: a.detail, created_at: new Date(a.t).toISOString() }));
             if (au.length) { const r = await sb.from('audit_logs').insert(au); if (r.error) throw r.error; state.audit.forEach(a => { a._p = 1; }); }
             if (mgr) {
