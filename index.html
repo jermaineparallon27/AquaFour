@@ -569,7 +569,7 @@
             initClockState();
             renderEmployeeHistory();
             renderEmployeeLeaveHistory();
-            updateLeaveSelectionSummary();
+            renderLeaveCalendar();
         }
 
         function clockInBlockReason() {
@@ -701,6 +701,17 @@
                 showToast('Past dates unavailable', 'Remove past dates before submitting the request.', 'rose');
                 return;
             }
+            const requestedByYear = leaveDates.reduce((counts, date) => {
+                const year = Number(date.slice(0, 4));
+                counts[year] = (counts[year] || 0) + 1;
+                return counts;
+            }, {});
+            const exceededYear = Object.keys(requestedByYear).find(year => requestedByYear[year] > leaveBalanceRemaining(state.currentEmployee, Number(year)));
+            if (exceededYear) {
+                const remaining = leaveBalanceRemaining(state.currentEmployee, Number(exceededYear));
+                showToast('Leave balance exceeded', `You have ${remaining} leave day${remaining === 1 ? '' : 's'} available for ${exceededYear}. Remove dates before submitting.`, 'rose');
+                return;
+            }
             const overlaps = getLeaveOverlaps(leaveDates, state.currentEmployee);
             if (overlaps.length && !confirm(`These dates overlap with other crew leave requests: ${overlaps.map(x => `${x.date} (${x.employee})`).join(', ')}. Submit anyway?`)) return;
 
@@ -743,7 +754,7 @@
             renderEmployeeLeaveHistory();
             renderAdminDashboard();
             renderCrewOnShiftNow();
-            updateLeaveSelectionSummary();
+            renderLeaveCalendar();
         }
 
         function renderCrewOnShiftNow() {
@@ -1851,6 +1862,12 @@ function leaveUsedByOwner(ownerKey, year = new Date().getFullYear()) {
     return state.leaveRequests.filter(request => leaveRequestOwnerKey(request) === ownerKey && request.status === 'Approved').reduce((total, request) => total + leaveDays(request, year), 0);
 }
 const leaveUsed = (name, year = new Date().getFullYear()) => leaveUsedByOwner(employeeOwnerKey(name), year);
+function leaveReserved(name, year = new Date().getFullYear()) {
+    const ownerKey = employeeOwnerKey(name);
+    return state.leaveRequests.filter(request => leaveRequestOwnerKey(request) === ownerKey && ['Approved', 'Pending'].includes(request.status))
+        .reduce((total, request) => total + leaveDays(request, year), 0);
+}
+const leaveBalanceRemaining = (name, year = new Date().getFullYear()) => Math.max(0, Number(state.settings.quota) - leaveReserved(name, year));
 const leaveUsedForRequest = (request, year = new Date().getFullYear()) => leaveUsedByOwner(leaveRequestOwnerKey(request), year);
 const formatLeaveDates = request => datesForLeave(request).join(', ');
 function getLeaveOverlaps(dates, employee) {
@@ -1868,19 +1885,22 @@ function renderLeaveCalendar() {
     if (!title || !calendar) return;
     title.textContent = leaveCalendarMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     const year = leaveCalendarMonth.getFullYear(), month = leaveCalendarMonth.getMonth();
+    const remaining = leaveBalanceRemaining(state.currentEmployee, year);
+    const selectedInYear = [...selectedLeaveDates].filter(date => Number(date.slice(0, 4)) === year).length;
     const startOffset = new Date(year, month, 1).getDay(), dayCount = new Date(year, month + 1, 0).getDate();
     calendar.innerHTML = '';
     for (let blank = 0; blank < startOffset; blank++) calendar.insertAdjacentHTML('beforeend', '<span aria-hidden="true"></span>');
     for (let day = 1; day <= dayCount; day++) {
         const date = localDateKey(new Date(year, month, day)), selected = selectedLeaveDates.has(date);
         const isPast = date < localDateKey(new Date());
+        const atLimit = !selected && selectedInYear >= remaining;
         const button = document.createElement('button');
         button.type = 'button';
-        button.disabled = isPast;
+        button.disabled = isPast || atLimit;
         button.textContent = day;
         button.setAttribute('aria-pressed', String(selected));
-        button.setAttribute('aria-label', `${date}${isPast ? ', unavailable, past date' : selected ? ', selected' : ''}`);
-        button.className = `aspect-square rounded-lg text-xs font-semibold transition-colors ${isPast ? 'cursor-not-allowed bg-slate-100 text-slate-300' : selected ? 'bg-sky-600 text-white shadow-sm' : 'bg-white text-slate-700 hover:bg-sky-100 border border-sky-100'}`;
+        button.setAttribute('aria-label', `${date}${isPast ? ', unavailable, past date' : atLimit ? ', unavailable, leave balance reached' : selected ? ', selected' : ''}`);
+        button.className = `aspect-square rounded-lg text-xs font-semibold transition-colors ${isPast || atLimit ? 'cursor-not-allowed bg-slate-100 text-slate-300' : selected ? 'bg-sky-600 text-white shadow-sm' : 'bg-white text-slate-700 hover:bg-sky-100 border border-sky-100'}`;
         button.addEventListener('click', () => {
             if (isPast) return;
             selectedLeaveDates.has(date) ? selectedLeaveDates.delete(date) : selectedLeaveDates.add(date);
@@ -1898,13 +1918,15 @@ function changeLeaveMonth(offset) {
 function updateLeaveSelectionSummary() {
     const dates = [...selectedLeaveDates].sort(), summary = document.getElementById('leave-selection-summary');
     if (!summary) return;
-    summary.textContent = dates.length ? `${dates.length} leave day${dates.length === 1 ? '' : 's'}: ${dates.join(', ')}` : 'Select one or more dates.';
+    const year = leaveCalendarMonth.getFullYear(), pickedThisYear = dates.filter(date => Number(date.slice(0, 4)) === year).length;
+    const available = leaveBalanceRemaining(state.currentEmployee, year);
+    summary.textContent = `${dates.length ? `${dates.length} selected: ${dates.join(', ')}. ` : ''}${available - pickedThisYear} of ${available} available day${available === 1 ? '' : 's'} left for ${year}.`;
     const overlaps = getLeaveOverlaps(dates, state.currentEmployee), warning = document.getElementById('leave-overlap-warning');
     warning.classList.toggle('hidden', overlaps.length === 0);
     warning.textContent = overlaps.length ? `Overlap with other crew requests: ${overlaps.map(item => `${item.date} (${item.employee})`).join(', ')}` : '';
 }
 function renderBalance() {
-    const left = Math.max(0, state.settings.quota - leaveUsed(state.currentEmployee));
+    const left = leaveBalanceRemaining(state.currentEmployee);
     const notes = state.leaveRequests.filter(r => leaveMatchesEmployee(r, state.currentEmployee) && r.note);
     $('#leave-balance').html(`<h3 class="font-bold text-slate-800 text-base">Leave balance</h3><p class="text-3xl font-black text-sky-600 mt-1">${left} <span class="text-sm font-semibold text-slate-500">of ${state.settings.quota} days left this year</span></p>` + notes.map(r => `<p class="text-xs mt-2 p-2.5 rounded-xl bg-rose-50 border border-rose-100 text-rose-700"><b>${formatLeaveDates(r)} rejected:</b> ${r.note}</p>`).join(''));
 }
