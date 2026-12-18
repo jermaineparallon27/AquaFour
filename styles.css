@@ -1,0 +1,10 @@
+        body { font-family: 'Inter', sans-serif; }
+        h1, h2, h3, .brand-font { font-family: 'Outfit', sans-serif; }
+        .water-gradient {
+            background: linear-gradient(135deg, #0284c7 0%, #0369a1 50%, #0f172a 100%);
+        }
+        .inp{width:100%;background:#f0f9ff;border:1px solid #bae6fd;border-radius:1rem;padding:.75rem .9rem;font-size:.875rem;font-weight:500;outline:none}.inp:focus{border-color:#0ea5e9;box-shadow:0 0 0 3px #0ea5e933}
+        .max-w-7xl { max-width: none !important; width: calc(100% - clamp(2rem, 5vw, 4rem)) !important; }
+        .droplet-glow {
+            box-shadow: 0 0 25px rgba(14, 165, 233, 0.35);
+        }
